@@ -1,37 +1,62 @@
 import mongoose from 'mongoose';
 const { Schema, model } = mongoose;
-const ref = (r) => ({ type: Schema.Types.ObjectId, ref: r });
+const Id = Schema.Types.ObjectId;
 const opts = { timestamps: true };
-export const STATUS = ['Pending','In Progress','On Hold','Submitted for Review','Revision Required','Completed','Cancelled'];
+const active = { type: Boolean, default: true };
+
 export const User = model('User', new Schema({
-  employeeId: { type: String, required: true, unique: true }, name: { type: String, required: true },
-  email: { type: String, required: true, unique: true, lowercase: true }, password: { type: String, required: true, select: false },
-  role: { type: String, enum: ['Admin','Employee'], default: 'Employee' },
-  joiningDate: Date, active: { type: Boolean, default: true }, tokenVersion: { type: Number, default: 0 }
+  name: { type: String, required: true, trim: true },
+  email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+  passwordHash: { type: String, required: true, select: false },
+  role: { type: String, enum: ['admin', 'employee'], default: 'employee' },
+  isActive: active,
+  tokenVersion: { type: Number, default: 0 } // ends old sessions after a password change
 }, opts));
-export const Template = model('Template', new Schema({
-  title: { type: String, required: true }, description: String, assignees: [ref('User')],
-  frequency: { type: String, enum: ['once','daily','weekly','monthly','custom','customWorking'], required: true },
-  interval: { type: Number, default: 1, min: 1 }, weekdays: [Number], monthDay: String,
-  selectedDates: [String],
-  startDate: { type: String, required: true }, endDate: String, activeFrom: String, dueTime: { type: String, required: true },
-  holidayAction: { type: String, enum: ['skip','next','previous','keep'], default: 'skip' },
-  skipWeekly: Boolean, skipPublic: Boolean, isActive: Boolean, createdBy: ref('User')
+
+export const TaskTemplate = model('TaskTemplate', new Schema({
+  title: { type: String, required: true, trim: true },
+  description: String,
+  createdBy: { type: Id, ref: 'User' },
+  isActive: active
 }, opts));
-export const Calendar = model('Calendar', new Schema({
-  weeklyHolidays: { type: [Number], default: [5] }, holidays: [{ _id: false, date: String, name: String }], workingDays: [String]
-}));
-const task = new Schema({
-  template: ref('Template'), occurrence: String,
-  title: { type: String, required: true }, description: String, category: String,
-  startDate: Date, dueDate: { type: Date, required: true, index: true }, cancelled: { type: Boolean, default: false },
-  assignedBy: ref('User'),
-  assignees: [{ user: { ...ref('User'), required: true }, status: { type: String, enum: STATUS, default: 'Pending' }, remarks: { type: String, default: '', maxlength: 500 }, completedAt: Date }]
+
+export const Assignment = model('Assignment', new Schema({
+  templateIds: [{ type: Id, ref: 'TaskTemplate' }],
+  userIds: [{ type: Id, ref: 'User' }],
+  type: { type: String, enum: ['one_time', 'daily', 'custom'], required: true },
+  repeatDays: [{ type: Number, min: 0, max: 6 }], // 0 = Sunday
+  dates: [String], // custom only
+  startDate: { type: String, required: true }, // YYYY-MM-DD
+  endDate: { type: String, default: null },
+  assignedBy: { type: Id, ref: 'User' },
+  isActive: active
+}, opts));
+
+const taskSchema = new Schema({
+  assignmentId: { type: Id, ref: 'Assignment' },
+  templateId: { type: Id, ref: 'TaskTemplate' },
+  userId: { type: Id, ref: 'User' },
+  title: String,
+  description: String,
+  date: String,
+  startAt: Date,
+  endAt: Date,
+  status: { type: String, enum: ['pending', 'in_progress', 'completed'], default: 'pending' },
+  completedAt: { type: Date, default: null }
 }, opts);
-task.index({ 'assignees.user': 1 });
-task.index({ template: 1, occurrence: 1 }, { unique: true, partialFilterExpression: { template: { $exists: true } } });
-export const Task = model('Task', task);
-export const Activity = model('Activity', new Schema({
-  task: { ...ref('Task'), index: true }, actor: ref('User'), assignee: ref('User'), text: String,
-  from: { status: String }, to: { status: String }
+taskSchema.index({ assignmentId: 1, templateId: 1, userId: 1, date: 1 }, { unique: true });
+taskSchema.index({ userId: 1, date: 1 });
+export const Task = model('Task', taskSchema);
+
+export const Holiday = model('Holiday', new Schema({
+  date: { type: String, required: true, unique: true }, // YYYY-MM-DD
+  name: { type: String, required: true, trim: true },
+  createdBy: { type: Id, ref: 'User' },
+  isActive: active
+}, opts));
+
+export const AuditLog = model('AuditLog', new Schema({
+  userId: { type: Id, ref: 'User' },
+  action: String,
+  targetId: Id
 }, opts));
